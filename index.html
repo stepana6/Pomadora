@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0b14">
+<title>Pomodoro Timer</title>
+
+<style>
+  /* ---------- Переменные темы (тёмная по умолчанию, акцент — как в виджете) ---------- */
+  :root {
+    --bg: #0d0b14;
+    --text: #f6f1e7;
+    --soft: rgba(246, 241, 231, .62);
+    --glass: rgba(255, 255, 255, .07);
+    --glass-strong: rgba(255, 255, 255, .12);
+    --glass-border: rgba(255, 255, 255, .14);
+    --accent: #f5b942;      /* янтарный: режим «Работа» */
+    --accent-2: #ff8a3d;
+    --on-accent: #1a1204;   /* цвет текста на акцентной кнопке */
+  }
+  /* Режим «Отдых» меняет акцентные цвета */
+  body[data-mode="rest"] {
+    --accent: #4fd1b5;
+    --accent-2: #3b9eff;
+    --on-accent: #04201a;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow-x: hidden;
+  }
+
+  /* Размытые цветные пятна позади стеклянной карточки */
+  body::before,
+  body::after {
+    content: "";
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(70px);
+    opacity: .28;
+    pointer-events: none;
+    z-index: 0;
+    transition: background .6s;
+  }
+  body::before { width: 75vmin; height: 75vmin; top: -18vmin; left: -22vmin; background: var(--accent); }
+  body::after  { width: 65vmin; height: 65vmin; bottom: -16vmin; right: -20vmin; background: var(--accent-2); }
+
+  /* ---------- Стеклянная карточка ---------- */
+  .card {
+    position: relative;
+    z-index: 1;
+    width: min(100%, 400px);
+    padding: 26px 20px 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    border-radius: 32px;
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    backdrop-filter: blur(24px) saturate(140%);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .08);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: .8rem;
+    font-weight: 600;
+    letter-spacing: .28em;
+    text-transform: uppercase;
+    color: var(--soft);
+  }
+
+  /* ---------- Переключатель режимов ---------- */
+  .modes {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 5px;
+    background: rgba(0, 0, 0, .28);
+    border-radius: 999px;
+  }
+  .mode {
+    border: 0;
+    padding: 12px 8px;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--soft);
+    font: inherit;
+    font-size: .95rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .25s, color .25s, box-shadow .25s;
+  }
+  .mode[aria-pressed="true"] {
+    background: var(--glass-strong);
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--glass-border);
+  }
+
+  /* ---------- Круговой таймер ---------- */
+  .timer {
+    position: relative;
+    width: min(78vw, 320px);
+    aspect-ratio: 1;
+  }
+  .ring {
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);          /* старт прогресса — сверху */
+    overflow: visible;
+  }
+  .ring circle { fill: none; stroke-width: 12; stroke-linecap: round; }
+  .ring .track { stroke: rgba(255, 255, 255, .09); }
+  .ring .progress {
+    stroke: url(#grad);
+    transition: stroke-dashoffset .3s linear;
+    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 55%, transparent));
+  }
+
+  .readout {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-align: center;
+  }
+  .caption {
+    font-size: .75rem;
+    font-weight: 600;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .time {
+    font-size: clamp(3.2rem, 20vw, 5.6rem);   /* огромные цифры */
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -.02em;
+    font-variant-numeric: tabular-nums;       /* цифры одной ширины — ничего не «прыгает» */
+  }
+  .status {
+    min-height: 1.2em;
+    font-size: .9rem;
+    color: var(--soft);
+  }
+
+  /* ---------- Кнопки управления ---------- */
+  .controls {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr;
+    gap: 10px;
+  }
+  .btn {
+    border: 1px solid var(--glass-border);
+    padding: 16px 8px;
+    border-radius: 20px;
+    background: var(--glass);
+    color: var(--text);
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform .12s, opacity .2s, background .2s;
+  }
+  .btn:active:not(:disabled) { transform: scale(.96); }
+  .btn:disabled { opacity: .35; cursor: default; }
+  .btn.primary {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: var(--on-accent);
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .btn:focus-visible, .mode:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+
+<body data-mode="work">
+  <main class="card">
+    <h1>Pomodoro</h1>
+
+    <!-- Переключение «Работа» / «Отдых» -->
+    <div class="modes" role="group" aria-label="Режим">
+      <button class="mode" id="modeWork" type="button" aria-pressed="true">Работа</button>
+      <button class="mode" id="modeRest" type="button" aria-pressed="false">Отдых</button>
+    </div>
+
+    <!-- SVG-кольцо и цифры -->
+    <div class="timer">
+      <svg class="ring" viewBox="0 0 240 240" aria-hidden="true">
+        <defs>
+          <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" style="stop-color: var(--accent)"/>
+            <stop offset="1" style="stop-color: var(--accent-2)"/>
+          </linearGradient>
+        </defs>
+        <circle class="track" cx="120" cy="120" r="108"/>
+        <circle class="progress" id="progress" cx="120" cy="120" r="108"/>
+      </svg>
+      <div class="readout">
+        <div class="caption" id="caption">Работа · 25 мин</div>
+        <div class="time" id="time" role="timer">25:00</div>
+        <div class="status" id="status" aria-live="polite">Готов к работе</div>
+      </div>
+    </div>
+
+    <!-- Управление -->
+    <div class="controls">
+      <button class="btn primary" id="start" type="button">Старт</button>
+      <button class="btn" id="pause" type="button">Пауза</button>
+      <button class="btn" id="reset" type="button">Сброс</button>
+    </div>
+  </main>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ---------- Настройки режимов ---------- */
+  const MODES = {
+    work: { label: 'Работа', seconds: 25 * 60, idle: 'Готов к работе',    running: 'Фокус…' },
+    rest: { label: 'Отдых',  seconds: 5 * 60,  idle: 'Время передохнуть', running: 'Отдыхаем…' }
+  };
+
+  const RING_R = 108;
+  const RING_LENGTH = 2 * Math.PI * RING_R;   // длина окружности для stroke-dasharray
+
+  /* ---------- Элементы ---------- */
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    time: $('time'), caption: $('caption'), status: $('status'), progress: $('progress'),
+    start: $('start'), pause: $('pause'), reset: $('reset'),
+    modeWork: $('modeWork'), modeRest: $('modeRest')
+  };
+  els.progress.style.strokeDasharray = RING_LENGTH;
+
+  /* ---------- Состояние ---------- */
+  let mode = 'work';
+  let remaining = MODES[mode].seconds * 1000;  // осталось, мс
+  let endAt = 0;                               // момент окончания (Date.now), пока таймер идёт
+  let timerId = null;
+  let notice = '';                             // сообщение после окончания таймера
+
+  const isRunning = () => timerId !== null;
+  const totalMs = () => MODES[mode].seconds * 1000;
+  const pad = (n) => String(n).padStart(2, '0');
+
+  /* ---------- Отрисовка ---------- */
+  function statusText() {
+    if (isRunning()) return MODES[mode].running;
+    if (notice) return notice;
+    if (remaining < totalMs()) return 'Пауза';
+    return MODES[mode].idle;
+  }
+
+  function render() {
+    const secs = Math.ceil(remaining / 1000);
+    const text = pad(Math.floor(secs / 60)) + ':' + pad(secs % 60);
+
+    els.time.textContent = text;
+    document.title = text + ' · ' + MODES[mode].label;
+
+    // Кольцо убывает по мере хода времени: 0 = полное, LENGTH = пустое
+    els.progress.style.strokeDashoffset = RING_LENGTH * (1 - remaining / totalMs());
+
+    els.caption.textContent = MODES[mode].label + ' · ' + MODES[mode].seconds / 60 + ' мин';
+    els.status.textContent = statusText();
+    document.body.dataset.mode = mode;
+
+    els.modeWork.setAttribute('aria-pressed', String(mode === 'work'));
+    els.modeRest.setAttribute('aria-pressed', String(mode === 'rest'));
+
+    els.start.disabled = isRunning();
+    els.pause.disabled = !isRunning();
+  }
+
+  /* ---------- Звук: простой бип через Web Audio API ---------- */
+  let audioCtx = null;
+
+  // Браузеры разрешают звук только после действия пользователя — создаём контекст по кнопке «Старт»
+  function unlockAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function beep(count = 3) {
+    if (!audioCtx) return;
+    const t0 = audioCtx.currentTime + 0.05;
+    for (let i = 0; i < count; i++) {
+      const start = t0 + i * 0.4;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 880;
+      // плавное нарастание и затухание, чтобы не щёлкало
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.35, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    }
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  }
+
+  /* ---------- Логика таймера ---------- */
+  // Время считаем по часам (endAt), а не по числу тиков: так таймер не врёт,
+  // даже если вкладка была в фоне и браузер притормаживал setInterval.
+  function tick() {
+    const left = endAt - Date.now();
+    if (left <= 0) {
+      finish();
+    } else {
+      remaining = left;
+      render();
+    }
+  }
+
+  function stopTimer() {
+    clearInterval(timerId);
+    timerId = null;
+  }
+
+  function start() {
+    if (isRunning()) return;
+    unlockAudio();
+    notice = '';
+    if (remaining <= 0) remaining = totalMs();
+    endAt = Date.now() + remaining;
+    timerId = setInterval(tick, 200);
+    render();
+  }
+
+  function pause() {
+    if (!isRunning()) return;
+    remaining = Math.max(0, endAt - Date.now());
+    stopTimer();
+    render();
+  }
+
+  function reset() {
+    stopTimer();
+    notice = '';
+    remaining = totalMs();
+    render();
+  }
+
+  function setMode(next, message = '') {
+    stopTimer();
+    mode = next;
+    notice = message;
+    remaining = totalMs();
+    render();
+  }
+
+  // Время вышло: сигнал и автоматический переход в другой режим (без автозапуска)
+  function finish() {
+    stopTimer();
+    beep();
+    const next = mode === 'work' ? 'rest' : 'work';
+    setMode(next, mode === 'work' ? 'Пора отдохнуть' : 'Пора за работу');
+  }
+
+  /* ---------- Обработчики ---------- */
+  els.start.addEventListener('click', start);
+  els.pause.addEventListener('click', pause);
+  els.reset.addEventListener('click', reset);
+  els.modeWork.addEventListener('click', () => { if (mode !== 'work') setMode('work'); });
+  els.modeRest.addEventListener('click', () => { if (mode !== 'rest') setMode('rest'); });
+
+  // Пробел: старт/пауза (удобно на компьютере)
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && e.target === document.body) {
+      e.preventDefault();
+      isRunning() ? pause() : start();
+    }
+  });
+
+  // Вернулись на вкладку — сразу обновить цифры
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && isRunning()) tick(); });
+
+  render();
+})();
+</script>
+</body>
+</html>
